@@ -4,6 +4,7 @@ import { InputManager } from '../input/InputManager'
 import { PhysicsWorld } from '../physics/PhysicsWorld'
 import { StandaloneAdapter } from '../platform/StandaloneAdapter'
 import { GameplayScene } from '../scenes/GameplayScene'
+import { drivingConfig, simulationStep } from '../data/balance'
 
 export class GameApp {
   private readonly root: HTMLElement
@@ -22,6 +23,12 @@ export class GameApp {
   private running = false
   private disposed = false
   private debugElapsed = 0
+  private accumulator = 0
+  private discardNextDelta = true
+  private telemetry?: HTMLElement
+  private kickStatus?: HTMLElement
+  private kickRecharge?: HTMLProgressElement
+  private feedback?: HTMLElement
 
   constructor(root: HTMLElement) {
     this.root = root
@@ -31,17 +38,18 @@ export class GameApp {
     this.root.innerHTML = `
       <main class="shell">
         <header class="masthead">
-          <div class="brand"><span class="eyebrow">DUST VALLEY / FIELD TEST 00</span><h1>BITE THE DUST</h1></div>
-          <div class="phase"><span class="phase-dot"></span>M0 PROTOTYPE</div>
+          <div class="brand"><span class="eyebrow">DUST VALLEY / FIELD TEST 01</span><h1>BITE THE DUST</h1></div>
+          <div class="phase"><span class="phase-dot"></span>M1 PROTOTYPE</div>
         </header>
         <section class="game-shell" aria-label="Game prototype">
           <div class="viewport"><canvas id="game-canvas" aria-label="Dust Valley 3D scene"></canvas>
             <div class="scene-tag">DUST VALLEY <span>◇</span> GREYBOX</div>
-            <div class="crosshair" aria-hidden="true">+</div>
             <div class="scene-state" id="scene-state" role="status">LOADING HAVOK…</div>
+            <div class="ride-hud"><span id="ride-telemetry">0 m</span><span id="kick-state">KICK READY</span><progress id="kick-recharge" max="1" value="1" aria-label="Kick cooldown"></progress></div>
+            <div class="hit-feedback" id="hit-feedback">GET ALONGSIDE · KICK LEFT OR RIGHT</div>
           </div>
           <aside class="control-bar">
-            <div class="instructions"><span class="key">A</span><span class="key">D</span><span>STEER</span><i></i><span class="key wide">ESC</span><span>PAUSE</span></div>
+            <div class="instructions"><span class="key">A/D</span><span>STEER</span><i></i><span class="key">Q/E</span><span>OR LMB/RMB · KICK</span><i></i><span class="key wide">ESC</span><span>PAUSE</span></div>
             <div class="actions"><button id="debug-toggle" type="button">DEBUG <span>⌁</span></button><button id="pause-toggle" type="button" disabled>PAUSE <span>Ⅱ</span></button></div>
           </aside>
         </section>
@@ -49,25 +57,31 @@ export class GameApp {
           <div class="debug-heading"><span>LIVE TELEMETRY</span><button id="probe-button" type="button" disabled>DROP TEST BODY ↗</button></div>
           <div id="debug-metrics" class="debug-metrics"></div>
         </section>
-        <footer><span>BUILD 0.1 // ENGINE TEST</span><span>+Z FORWARD &nbsp;·&nbsp; HAVOK PHYSICS V2</span></footer>
+        <footer><span>BUILD 0.2 // DRIVING & KICK TEST</span><span>+Z FORWARD &nbsp;·&nbsp; HAVOK PHYSICS V2</span></footer>
       </main>`
     this.canvas = this.root.querySelector<HTMLCanvasElement>('#game-canvas')!
     this.status = this.root.querySelector<HTMLElement>('#scene-state')!
     this.pauseButton = this.root.querySelector<HTMLButtonElement>('#pause-toggle')!
     this.debug = this.root.querySelector<HTMLElement>('#debug-panel')!
     this.metrics = this.root.querySelector<HTMLElement>('#debug-metrics')!
+    this.telemetry = this.root.querySelector<HTMLElement>('#ride-telemetry')!
+    this.kickStatus = this.root.querySelector<HTMLElement>('#kick-state')!
+    this.kickRecharge = this.root.querySelector<HTMLProgressElement>('#kick-recharge')!
+    this.feedback = this.root.querySelector<HTMLElement>('#hit-feedback')!
     this.root.querySelector<HTMLButtonElement>('#debug-toggle')!.addEventListener('click', this.toggleDebug)
     this.root.querySelector<HTMLButtonElement>('#probe-button')!.addEventListener('click', this.dropProbe)
     this.pauseButton.addEventListener('click', this.togglePause)
     window.addEventListener('keydown', this.onKeyDown)
     window.addEventListener('resize', this.onResize)
     window.addEventListener('pagehide', this.dispose)
+    window.addEventListener('blur', this.onBlur)
+    window.addEventListener('focus', this.onFocus)
     document.addEventListener('visibilitychange', this.onVisibilityChange)
     this.flow.setPaused('hidden', document.hidden)
 
     await this.platform.initialize()
     if (this.disposed) return
-    this.engine = new Engine(this.canvas, true, { preserveDrawingBuffer: false, stencil: true })
+    this.engine = new Engine(this.canvas, false, { preserveDrawingBuffer: false, stencil: true })
     this.gameplay = new GameplayScene(this.engine)
     this.physics = new PhysicsWorld(this.gameplay.scene)
     this.input = new InputManager(this.canvas)
@@ -83,12 +97,20 @@ export class GameApp {
 
   private renderFrame = (): void => {
     if (!this.engine || !this.gameplay || !this.input || !this.physics) return
-    const deltaSeconds = Math.min(this.engine.getDeltaTime() / 1000, 0.05)
+    const deltaSeconds = this.discardNextDelta ? 0 : Math.min(this.engine.getDeltaTime() / 1000, 0.1)
+    this.discardNextDelta = false
     if (this.flow.state === 'playing') {
-      this.gameplay.update(deltaSeconds, this.input.readFrame())
-      this.physics.update(deltaSeconds)
+      this.accumulator += deltaSeconds
+      while (this.accumulator + 1e-9 >= simulationStep) {
+        this.gameplay.update(simulationStep, this.input.readFrame())
+        this.physics.update(simulationStep)
+        this.accumulator = Math.max(0, this.accumulator - simulationStep)
+      }
+      this.gameplay.render(this.accumulator / simulationStep, deltaSeconds)
     }
+    // Havok 只由 scene.render 推进，固定逻辑循环不会再次调用物理步进。
     this.gameplay.scene.render()
+    this.updateHUD()
     this.debugElapsed += deltaSeconds
     if (this.debugElapsed > 0.25) {
       this.debugElapsed = 0
@@ -97,12 +119,25 @@ export class GameApp {
   }
 
   private onResize = (): void => {
-    this.engine?.resize()
+    if (!this.engine || !this.canvas) return
+    // Cap only the 3D backbuffer; HTML controls remain at CSS resolution.
+    const scale = Math.max(1, this.canvas.clientWidth / 640, this.canvas.clientHeight / 360)
+    this.engine.setHardwareScalingLevel(scale)
   }
 
   private onVisibilityChange = (): void => {
     this.flow.setPaused('hidden', document.hidden)
     if (document.hidden) this.input?.clear()
+    this.syncState()
+  }
+
+  private onBlur = (): void => {
+    this.flow.setPaused('blur', true)
+    this.syncState()
+  }
+
+  private onFocus = (): void => {
+    this.flow.setPaused('blur', false)
     this.syncState()
   }
 
@@ -131,8 +166,11 @@ export class GameApp {
     if (!this.gameplay || !this.status || !this.pauseButton) return
     const playing = this.flow.state === 'playing'
     this.gameplay.scene.physicsEnabled = playing
-    if (!playing) this.input?.clear()
+    this.input?.setEnabled(playing)
     if (playing !== this.running) {
+      this.accumulator = 0
+      this.discardNextDelta = true
+      this.gameplay.snapInterpolation()
       if (playing) this.platform.onGameplayStarted()
       else this.platform.onGameplayStopped()
       this.running = playing
@@ -141,6 +179,17 @@ export class GameApp {
     this.status.classList.toggle('paused', !playing)
     this.pauseButton.innerHTML = playing ? 'PAUSE <span>Ⅱ</span>' : 'RESUME <span>▶</span>'
     this.updateMetrics()
+  }
+
+  private updateHUD(): void {
+    if (!this.gameplay || !this.telemetry || !this.kickStatus || !this.kickRecharge || !this.feedback) return
+    const game = this.gameplay
+    const telemetry = `${Math.round(drivingConfig.cruiseSpeed * 3.6)} KM/H · ${Math.floor(game.driving.travelDistance)} m · ${game.hitCount} HITS`
+    if (this.telemetry.textContent !== telemetry) this.telemetry.textContent = telemetry
+    const kick = game.combat.phase === 'idle' ? 'KICK READY' : `${game.combat.side === -1 ? 'LEFT' : 'RIGHT'} · ${game.combat.phase.toUpperCase()}`
+    if (this.kickStatus.textContent !== kick) this.kickStatus.textContent = kick
+    this.kickRecharge.value = 1 - game.combat.cooldownRemaining / game.combat.duration
+    if (this.feedback.textContent !== game.feedback) this.feedback.textContent = game.feedback
   }
 
   private updateMetrics(): void {
@@ -153,7 +202,11 @@ export class GameApp {
       ['DYNAMIC BODIES', String(this.physics.dynamicBodyCount)],
       ['COLLISIONS', String(this.physics.collisionEventCount)],
       ['CHAIN ID', '—'],
-      ['DISTANCE', '0 m'],
+      ['DISTANCE', `${Math.floor(this.gameplay.driving.travelDistance)} m`],
+      ['PLAYER X', this.gameplay.driving.x.toFixed(2)],
+      ['ATTACKS', String(this.gameplay.combat.attackId)],
+      ['HITS', String(this.gameplay.hitCount)],
+      ['KICK', this.gameplay.combat.phase.toUpperCase()],
       ['JS HEAP', memory ? `${(memory.usedJSHeapSize / 1024 / 1024).toFixed(1)} MB` : 'N/A'],
     ]
     this.metrics.innerHTML = values.map(([label, value]) => `<div><span>${label}</span><strong>${value}</strong></div>`).join('')
@@ -167,6 +220,8 @@ export class GameApp {
     window.removeEventListener('keydown', this.onKeyDown)
     window.removeEventListener('resize', this.onResize)
     window.removeEventListener('pagehide', this.dispose)
+    window.removeEventListener('blur', this.onBlur)
+    window.removeEventListener('focus', this.onFocus)
     document.removeEventListener('visibilitychange', this.onVisibilityChange)
     this.root.querySelector('#debug-toggle')?.removeEventListener('click', this.toggleDebug)
     this.root.querySelector('#probe-button')?.removeEventListener('click', this.dropProbe)

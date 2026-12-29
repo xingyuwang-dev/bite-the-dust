@@ -30,7 +30,6 @@ export class PhysicsWorld {
     }
     this.ground = new PhysicsAggregate(road, PhysicsShapeType.BOX, { mass: 0 }, this.scene)
     this.initialized = true
-    this.dropProbe()
   }
 
   dropProbe(): void {
