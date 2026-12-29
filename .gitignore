@@ -11,6 +11,13 @@ node_modules
 dist
 dist-ssr
 *.local
+.vite
+.vitest
+coverage
+*.blend1
+*.blend2
+*.blend@
+*~
 
 # Editor directories and files
 .vscode/*

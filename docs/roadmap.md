@@ -107,11 +107,11 @@ tests/
 
 ### 2.3 验收（Exit Gate）
 
-- [ ] `npm run dev` 能启动；`npm run build` 生成静态 `dist/`。
-- [ ] 浏览器显示路面、占位摩托、跟随相机。
-- [ ] Havok WASM 成功加载；创建/删除一个动态刚体无报错。
-- [ ] resize、暂停/恢复、退出页面均可清理资源和事件监听。
-- [ ] Git 提交为可回退的基准版本；StandaloneAdapter 不依赖任何平台 SDK。
+- [x] `pnpm dev` 能启动；`pnpm build` 生成静态 `dist/`。
+- [x] 浏览器显示路面、占位摩托、跟随相机。
+- [x] Havok WASM 成功加载；创建/删除一个动态刚体无报错。
+- [x] resize、暂停/恢复、退出页面均可清理资源和事件监听。
+- [x] Git 提交为可回退的基准版本；StandaloneAdapter 不依赖任何平台 SDK。
 
 ---
 
