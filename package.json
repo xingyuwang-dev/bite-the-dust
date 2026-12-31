@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build": "pnpm typecheck && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "profile:boot": "node scripts/serve-boot-profile.mjs"
   },
   "devDependencies": {
     "@vitejs/devtools": "^0.9.2",

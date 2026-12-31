@@ -31,12 +31,14 @@ export class GameplayScene {
   readonly chain = new ChainSystem()
   readonly entities = new Map<string, Vehicle>()
   hitCount = 0
+  failed = false
   feedback = 'KICK A BIKE INTO THE CONVOY'
   private feedbackTime = 0
   private attackHits = 0
   private displayedDistance = 0
   private tick = 0
   private wave = 0
+  private waveKills = 0
   private physics?: PhysicsWorld
   private readonly visuals = new Map<string, VehicleVisual>()
   private readonly router = new CollisionRouter()
@@ -68,6 +70,7 @@ export class GameplayScene {
   private spawnEncounter(): void {
     if (!this.physics) return
     this.wave++
+    this.waveKills = this.chain.defeated
     const layout: [VehicleKind, number, number][] = [
       ['bike', -1.6, 7], ['car', -3.8, 9], ['car', -6.5, 11.6], ['truck', -9.8, 14.9],
       ['car', 1.8, 7], ['bike', 4.4, 9.2], ['barrel', 6.8, 11.4], ['truck', 9.6, 14.2],
@@ -84,13 +87,15 @@ export class GameplayScene {
   resetEncounter(): void {
     this.physics?.clearVehicles(); this.entities.clear(); this.visuals.clear(); this.router.clear(); this.chain.reset()
     this.combat = new CombatSystem(); this.hitCount = 0; this.tick = 0
-    this.driving.x = 0; this.driving.velocityX = 0
+    this.failed = false
+    this.driving.x = 0; this.driving.velocityX = 0; this.driving.travelDistance = 0
+    this.displayedDistance = 0
     this.feedback = 'KICK A BIKE INTO THE CONVOY'; this.feedbackTime = 0; this.attackHits = 0
     this.spawnEncounter()
   }
 
   update(dt: number, input: PlayerInputFrame): void {
-    if (!this.physics) return
+    if (!this.physics || this.failed) return
     this.tick++
     this.driving.update(dt, input.moveX)
     for (const entity of this.entities.values()) {
@@ -98,13 +103,16 @@ export class GameplayScene {
         entity.z -= (drivingConfig.cruiseSpeed - drivingConfig.trafficSpeed) * dt
         entity.reactionTime = Math.max(0, entity.reactionTime - dt)
         if (entity.reactionTime === 0) entity.state = 'normal'
-        if (entity.z < -22) this.remove(entity)
+        if (entity.z < -6) this.remove(entity)
       } else if (entity.state === 'settled') {
         entity.settledTime += dt
         if (entity.settledTime > 1) this.remove(entity)
       }
     }
-    if (this.entities.size === 0) this.spawnEncounter()
+    if (this.entities.size === 0) {
+      if (this.chain.defeated === this.waveKills) { this.failed = true; return }
+      this.spawnEncounter()
+    }
     const oldAttack = this.combat.attackId
     const wasAttacking = this.combat.cooldownRemaining > 0
     const hits = this.combat.update(dt, input, { x: this.driving.x, z: drivingConfig.playerZ }, [...this.entities.values()].filter(isAlive))
@@ -171,6 +179,7 @@ export class GameplayScene {
   }
 
   get entityCount(): number { return 1 + this.entities.size }
+  resize(aspect: number): void { this.camera.resize(aspect) }
   get encounterSummary(): string {
     return [...this.entities.values()].map(e => `${e.id} ${e.hp}/${e.maxHp} ${e.state} ${e.chainId ?? ''}`).join('\n')
   }

@@ -58,3 +58,53 @@ footer{font-size:9px}
 .scene-tag{top:12px;left:12px}
 .viewport{height:57vh}
 }
+/* Controls sit below the 3D view: fingers never cover a nearby kick target. */
+[hidden]{display:none!important}
+:root{--safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px)}
+.shell{padding-left:var(--safe-left);padding-right:var(--safe-right)}
+canvas:focus-visible{outline:2px solid #edac6f;outline-offset:-2px}
+.touch-controls{display:none;justify-content:space-between;align-items:center;gap:16px;padding:8px 14px;background:#242637;border-top:1px solid #735456;user-select:none;-webkit-user-select:none}
+.steer-control,.touch-kicks button{touch-action:none;min-height:56px;border:1px solid #9f7965;border-radius:6px;background:#343344;color:#f1d5a8;font-weight:700;-webkit-tap-highlight-color:transparent}
+.steer-control{width:210px;display:flex;justify-content:space-between;align-items:center;padding:0 20px;outline-offset:2px}
+.steer-control small{font-size:9px;letter-spacing:.06em;font-weight:400}
+.steer-control[data-move="-1"] span:first-child,.steer-control[data-move="1"] span:last-child{color:#ffbc72;text-shadow:0 0 8px #ffbc72}
+.touch-kicks{display:flex;gap:10px}
+.touch-kicks button{min-width:78px;padding:8px;font-size:12px}
+.touch-kicks button.held{background:#7a4a49}
+.failure-panel{position:absolute;inset:0;display:grid;place-items:center;background:#171b2baa;text-align:center;padding:18px;z-index:3}
+.failure-panel>div{max-width:360px;background:#242637f5;border:1px solid #a67863;padding:24px}
+.failure-panel h2{font-size:24px;margin:10px 0}
+.failure-panel p{font-size:12px;line-height:1.6}
+.failure-panel button{min-height:48px;background:#d59a63;color:#201f2e;border:0;padding:12px 28px;font-weight:bold}
+#test-ad-pause{margin-top:14px;padding:8px;color:#ead0ac;background:#3b3541;border:1px solid #8c685e}
+.debug-metrics div{min-width:0;flex-wrap:wrap}
+.debug-metrics strong{overflow-wrap:anywhere}
+@media(pointer:coarse),(max-width:900px){
+ .shell{width:100%;padding: max(8px,var(--safe-top)) max(8px,var(--safe-right)) max(8px,var(--safe-bottom)) max(8px,var(--safe-left))}
+ .masthead{margin-bottom:8px;align-items:center}
+ .brand h1{font-size:32px}.eyebrow{font-size:8px}.phase{font-size:9px;padding:7px}
+ .touch-controls{display:flex}
+ .control-bar{padding:6px 10px;min-height:48px;gap:4px}.actions{gap:6px}
+ .actions button{min-height:44px;padding:8px 10px}.actions button span{padding-left:5px}
+ .instructions{font-size:8px}.instructions i{margin:0 3px}
+ .ride-hud{left:10px;bottom:10px;padding:8px;font-size:9px}
+ .hit-feedback{right:10px;left:auto;transform:none;bottom:10px;font-size:9px;max-width:45%;white-space:normal}
+ .scene-tag{top:10px;left:10px;font-size:9px;padding:6px}.scene-state{top:10px;right:10px;left:auto;padding:6px;font-size:9px}
+ .shell footer{font-size:8px;letter-spacing:0;flex-wrap:wrap}
+}
+@media(max-height:600px) and (orientation:landscape){
+ .shell{padding-top:var(--safe-top);padding-bottom:var(--safe-bottom);width:100%}
+ .masthead,.shell footer,.instructions{display:none}
+ .viewport{height:calc(100dvh - 126px - var(--safe-top) - var(--safe-bottom));min-height:160px}
+ .touch-controls{display:flex;padding:6px 14px}.steer-control,.touch-kicks button{min-height:52px}
+ .control-bar{justify-content:flex-end;min-height:52px;padding:4px 14px}
+ .actions button{min-height:44px}
+}
+@media(max-width:480px) and (orientation:portrait){
+ .phase{display:none}.viewport{height:58dvh;min-height:260px}
+ .scene-tag{display:none}.scene-state{top:8px;right:8px;left:auto}
+ .touch-controls{gap:8px;padding:8px}.steer-control{width:45%;padding:0 12px}.steer-control small{font-size:7px}
+ .touch-kicks{gap:6px}.touch-kicks button{min-width:64px;font-size:10px}
+ .instructions{display:none}.control-bar{justify-content:center}.ride-hud{font-size:8px}
+ .hit-feedback{bottom:72px;max-width:70%}.debug-panel{padding:8px}
+}

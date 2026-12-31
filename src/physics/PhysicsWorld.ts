@@ -1,5 +1,5 @@
 import HavokPhysics from '@babylonjs/havok'
-import havokWasmUrl from '@babylonjs/havok/lib/esm/HavokPhysics.wasm?url'
+import { physicsWasmUrl } from '../assets/AssetManifest'
 import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector'
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder'
 import type { Mesh } from '@babylonjs/core/Meshes/mesh'
@@ -31,8 +31,8 @@ export class PhysicsWorld {
 
   constructor(scene: Scene) { this.scene = scene }
 
-  async initialize(road: AbstractMesh, signal: AbortSignal): Promise<void> {
-    const havok = await HavokPhysics({ locateFile: () => havokWasmUrl })
+  async initialize(road: AbstractMesh, signal: AbortSignal, wasmBinary?: ArrayBuffer): Promise<void> {
+    const havok = await HavokPhysics({ locateFile: () => physicsWasmUrl, ...(wasmBinary ? { wasmBinary } : {}) })
     if (signal.aborted) return
     const plugin = new HavokPlugin(true, havok)
     if (!this.scene.enablePhysics(new Vector3(0, -9.81, 0), plugin)) throw new Error('Havok physics could not be enabled')
@@ -123,6 +123,7 @@ export class PhysicsWorld {
   }
 
   clearVehicles(): void {
+    this.removeProbe()
     for (const id of this.handles.keys()) this.remove(id)
     this.contacts.length = 0
     this.collisionCount = 0
