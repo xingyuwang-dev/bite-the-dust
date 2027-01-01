@@ -3,9 +3,12 @@ import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder'
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode'
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial'
 import type { Scene } from '@babylonjs/core/scene'
+import type { Mesh } from '@babylonjs/core/Meshes/mesh'
 
 export class LoopingRoad {
   private readonly chunks: TransformNode[] = []
+  private readonly decoration: Mesh[] = []
+  lowDetail = false
   private readonly length = 24
   private readonly count = 10
 
@@ -35,13 +38,21 @@ export class LoopingRoad {
       for (const z of [-6, 6]) box('stripe', 0.16, 0.02, 4, 0, 0.015, z, stripe)
       for (const side of [-1, 1]) {
         box('edge', 0.14, 0.02, this.length, side * 5.2, 0.015, 0, stripe)
-        box('post', 0.18, 0.9, 0.18, side * 5.9, 0.45, 6, stripe)
+        const post = MeshBuilder.CreateBox(`post-${i}-${side}`, { width: 0.18, height: 0.9, depth: 0.18 }, scene)
+        post.parent = root; post.position.set(side * 5.9, 0.45, 6); post.material = stripe
+        this.decoration.push(post)
         const mesa = MeshBuilder.CreateCylinder(`mesa-${i}-${side}`, { diameterTop: 1.4, diameterBottom: 6, height: 5 + i % 3, tessellation: 5 }, scene)
         mesa.parent = root
         mesa.position.set(side * (13 + i % 4), 2.2, 0)
         mesa.material = rock
+        this.decoration.push(mesa)
       }
     }
+  }
+
+  setLowDetail(value: boolean): void {
+    this.lowDetail = value
+    for (const mesh of this.decoration) mesh.setEnabled(!value)
   }
 
   update(distance: number): void {

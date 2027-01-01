@@ -16,6 +16,7 @@ import { LoopingRoad } from '../rendering/LoopingRoad'
 import { DrivingSystem } from '../systems/DrivingSystem'
 import { CombatSystem } from '../systems/CombatSystem'
 import { ChainSystem } from '../systems/ChainSystem'
+import type { Knockout } from '../systems/ChainSystem'
 import { CollisionRouter } from '../physics/CollisionRouter'
 import { ImpulseController } from '../physics/ImpulseController'
 import type { PhysicsWorld } from '../physics/PhysicsWorld'
@@ -39,6 +40,7 @@ export class GameplayScene {
   private tick = 0
   private wave = 0
   private waveKills = 0
+  private encounterMode: 'convoy' | 'stress' = 'convoy'
   private physics?: PhysicsWorld
   private readonly visuals = new Map<string, VehicleVisual>()
   private readonly router = new CollisionRouter()
@@ -75,6 +77,12 @@ export class GameplayScene {
       ['bike', -1.6, 7], ['car', -3.8, 9], ['car', -6.5, 11.6], ['truck', -9.8, 14.9],
       ['car', 1.8, 7], ['bike', 4.4, 9.2], ['barrel', 6.8, 11.4], ['truck', 9.6, 14.2],
     ]
+    if (this.encounterMode === 'stress') layout.push(
+      ['tank', -12.8, 16.2], ['sign', -14.6, 16.5], ['tree', -15.9, 18], ['shack', -17.1, 17.6],
+      ['barrel', -13.8, 19], ['sign', -19.2, 20], ['tree', -20.3, 21], ['shack', -22.6, 21],
+      ['tank', 12.6, 16.1], ['sign', 14.5, 16.5], ['tree', 15.8, 18], ['shack', 17.2, 17.5],
+      ['barrel', 13.6, 19], ['sign', 19.2, 20], ['tree', 20.3, 21], ['shack', 22.6, 21],
+    )
     layout.forEach(([kind, x, z], slot) => {
       const entity = createVehicle(`wave${this.wave}-${slot}-${kind}`, kind, x, z)
       const body = this.physics!.addVehicle(entity)
@@ -84,7 +92,8 @@ export class GameplayScene {
     })
   }
 
-  resetEncounter(): void {
+  resetEncounter(mode: 'convoy' | 'stress' = this.encounterMode): void {
+    this.encounterMode = mode
     this.physics?.clearVehicles(); this.entities.clear(); this.visuals.clear(); this.router.clear(); this.chain.reset()
     this.combat = new CombatSystem(); this.hitCount = 0; this.tick = 0
     this.failed = false
@@ -124,7 +133,7 @@ export class GameplayScene {
         velocity: { x: hit.side * 14, y: 1.4, z: 9 } })
       this.feedback = `${hit.side === -1 ? 'LEFT' : 'RIGHT'} HIT`; this.feedbackTime = 0.8
     }
-    this.impulses.apply(this.physics, this.chain.resolve(this.entities))
+    this.applyKnockouts(this.chain.resolve(this.entities))
     // 致命命中先切换动态体，再提交仍存活车辆的目标位置，避免 Havok 的待执行目标覆盖击飞冲量。
     for (const entity of this.entities.values()) if (isAlive(entity)) this.physics.moveControlled(entity)
     if (wasAttacking && this.combat.phase === 'idle' && this.attackHits === 0) {
@@ -141,7 +150,7 @@ export class GameplayScene {
     const contacts = this.router.route(this.physics.takeContacts())
     this.chain.contacts(contacts, this.entities)
     const knockouts = this.chain.resolve(this.entities)
-    this.impulses.apply(this.physics, knockouts)
+    this.applyKnockouts(knockouts)
     if (knockouts.length > 0) {
       this.feedback = `CHAIN ×${this.chain.chainKills.get(this.chain.currentChain) ?? 0} · ${this.chain.currentChain}`
       this.feedbackTime = 1.5
@@ -154,6 +163,29 @@ export class GameplayScene {
       entity.quietTime = sample.speed < 0.8 ? entity.quietTime + dt : 0
       if (entity.quietTime > 0.6 || Math.abs(entity.x) > 30 || entity.z < -24 || entity.z > 110 || entity.y < -8) {
         entity.state = 'settled'; this.physics.settle(entity.id)
+      }
+    }
+  }
+
+  private applyKnockouts(knockouts: readonly Knockout[]): void {
+    if (!this.physics) return
+    this.impulses.apply(this.physics, knockouts)
+    for (const knockout of knockouts) {
+      const parent = this.entities.get(knockout.id)
+      if (parent?.kind !== 'shack') continue
+      for (const [index, offsetX, offsetZ] of [[0, -0.8, -0.7], [1, 0.7, -0.2], [2, 0, 0.8]] as const) {
+        const fragment = createVehicle(`${parent.id}-fragment-${index}`, 'fragment', parent.x + offsetX, parent.z + offsetZ)
+        fragment.y = parent.y + 0.45
+        fragment.hp = 0; fragment.state = 'knockout'; fragment.chainId = knockout.chainId
+        const body = this.physics.addVehicle(fragment)
+        const visual = createVehicleVisual(this.scene, fragment)
+        visual.root.parent = body; visual.root.position.y = -fragment.height / 2
+        this.entities.set(fragment.id, fragment); this.visuals.set(fragment.id, visual)
+        this.physics.launch(fragment.id, {
+          x: knockout.velocity.x * 0.75 + (index - 1) * 2,
+          y: 2.8 + index * 0.4,
+          z: knockout.velocity.z * 0.75 + (index - 1),
+        })
       }
     }
   }
@@ -179,6 +211,9 @@ export class GameplayScene {
   }
 
   get entityCount(): number { return 1 + this.entities.size }
+  get mode(): 'convoy' | 'stress' { return this.encounterMode }
+  get lowDetail(): boolean { return this.roadVisual.lowDetail }
+  setLowDetail(value: boolean): void { this.roadVisual.setLowDetail(value) }
   resize(aspect: number): void { this.camera.resize(aspect) }
   get encounterSummary(): string {
     return [...this.entities.values()].map(e => `${e.id} ${e.hp}/${e.maxHp} ${e.state} ${e.chainId ?? ''}`).join('\n')

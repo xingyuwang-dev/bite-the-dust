@@ -10,7 +10,8 @@
     "test": "vitest run",
     "build": "pnpm typecheck && vite build",
     "preview": "vite preview",
-    "profile:boot": "node scripts/serve-boot-profile.mjs"
+    "profile:boot": "node scripts/serve-boot-profile.mjs",
+    "profile:m3:soak": "M3_SOAK=1 vitest run tests/M3Soak.test.ts"
   },
   "devDependencies": {
     "@vitejs/devtools": "^0.9.2",

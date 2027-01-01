@@ -7,6 +7,9 @@ import type { PauseReason } from './GameFlow'
 import { BrowserLifecycle } from './BrowserLifecycle'
 import { GameClock, maxFrameDeltaMs } from './GameClock'
 import { RenderScaleController } from '../rendering/RenderScaleController'
+import { AdaptiveQuality } from '../rendering/AdaptiveQuality'
+import { SceneInstrumentation } from '@babylonjs/core/Instrumentation/sceneInstrumentation'
+import { FrameSamples } from './FrameSamples'
 import { InputManager } from '../input/InputManager'
 import { PhysicsWorld } from '../physics/PhysicsWorld'
 import { StandaloneAdapter } from '../platform/StandaloneAdapter'
@@ -52,6 +55,15 @@ export class GameApp {
   private readonly audio: AudioManager
   private readonly onFailure: (error: unknown) => void
   private simulationSteps = 0
+  private instrumentation?: SceneInstrumentation
+  private readonly frameSamples = new FrameSamples()
+  private readonly cpuSamples = new FrameSamples()
+  private readonly updateSamples = new FrameSamples()
+  private readonly physicsSamples = new FrameSamples()
+  private readonly adaptiveQuality = new AdaptiveQuality()
+  private qualityMode: 'auto' | 'full' | 'low' = 'auto'
+  private physicsStarted = 0
+  private lastFrameAt = 0
   private physicsBinary?: ArrayBuffer
 
   constructor(root: HTMLElement, services: { boot: BootMetrics; audio: AudioManager; onFailure: (error: unknown) => void; physicsBinary: ArrayBuffer }) {
@@ -64,7 +76,7 @@ export class GameApp {
       <main class="shell">
         <header class="masthead">
           <div class="brand"><span class="eyebrow">DUST VALLEY / FIELD TEST 02</span><h1>BITE THE DUST</h1></div>
-          <div class="phase"><span class="phase-dot"></span>M2 PROTOTYPE</div>
+          <div class="phase"><span class="phase-dot"></span>M3 PROTOTYPE</div>
         </header>
         <section class="game-shell" aria-label="Game prototype">
           <div class="viewport"><canvas id="game-canvas" aria-label="Dust Valley 3D scene" tabindex="0"></canvas>
@@ -91,11 +103,13 @@ export class GameApp {
           <div class="debug-heading"><span>LIVE TELEMETRY</span><button id="probe-button" type="button" disabled>DROP TEST BODY ↗</button></div>
           <div id="debug-metrics" class="debug-metrics"></div>
           <button id="test-ad-pause" type="button">TEST AD PAUSE</button>
+          <button id="stress-encounter" type="button">LOAD M3 STRESS ENCOUNTER</button>
+          <button id="detail-toggle" type="button">QUALITY: AUTO</button>
           <button id="print-chain" type="button">PRINT CHAIN LOG</button>
           <button id="print-boot" type="button">PRINT STARTUP REPORT</button><pre id="boot-metrics"></pre>
           <pre id="encounter-summary"></pre><pre id="chain-log"></pre>
         </section>
-        <footer><span>BUILD 0.3 // DAMAGE & CHAIN TEST</span><span>+Z FORWARD &nbsp;·&nbsp; HAVOK PHYSICS V2</span></footer>
+        <footer><span>BUILD 0.3 // ENVIRONMENT & CHAIN TEST</span><span>+Z FORWARD &nbsp;·&nbsp; HAVOK PHYSICS V2</span></footer>
       </main>`
     this.canvas = this.root.querySelector<HTMLCanvasElement>('#game-canvas')!
     this.status = this.root.querySelector<HTMLElement>('#scene-state')!
@@ -112,6 +126,8 @@ export class GameApp {
     this.root.querySelector('#print-boot')!.addEventListener('click', this.printBoot)
     this.root.querySelector('#retry')!.addEventListener('click', this.resetEncounter)
     this.root.querySelector('#test-ad-pause')!.addEventListener('click', this.testAdPause)
+    this.root.querySelector('#stress-encounter')!.addEventListener('click', this.startStress)
+    this.root.querySelector('#detail-toggle')!.addEventListener('click', this.toggleDetail)
     this.root.querySelector('#reset-encounter')!.addEventListener('click', this.resetEncounter)
     this.root.querySelector('#print-chain')!.addEventListener('click', this.printChain)
     this.root.querySelector<HTMLButtonElement>('#debug-toggle')!.addEventListener('click', this.toggleDebug)
@@ -125,6 +141,7 @@ export class GameApp {
       deterministicLockstep: true, lockstepMaxSteps: 6, timeStep: simulationStep })
     this.boot.mark('engineReady')
     this.gameplay = new GameplayScene(this.engine)
+    this.instrumentation = new SceneInstrumentation(this.gameplay.scene)
     this.physics = new PhysicsWorld(this.gameplay.scene)
     this.input = new InputManager(this.canvas, {
       steer: this.root.querySelector<HTMLElement>('#steer-control')!,
@@ -141,6 +158,7 @@ export class GameApp {
     // Babylon 独占 60 Hz 步进：输入/规则 → Havok → 碰撞队列，不再使用第二套累加器。
     this.gameplay.scene.onBeforeStepObservable.add(() => {
       if (this.flow.state !== 'playing') return
+      const updateStarted = performance.now()
       this.gameplay!.update(simulationStep, this.input!.readFrame())
       if (this.retryStarted !== undefined) {
         this.retryMs = performance.now() - this.retryStarted
@@ -149,8 +167,11 @@ export class GameApp {
         this.retryStarted = undefined
       }
       if (this.gameplay!.failed) { this.flow.fail(); this.syncState(); this.root.querySelector<HTMLButtonElement>('#retry')!.focus({ preventScroll: true }) }
+      this.updateSamples.add(performance.now() - updateStarted)
+      this.physicsStarted = performance.now()
     })
     this.gameplay.scene.onAfterStepObservable.add(() => {
+      if (this.flow.state === 'playing' && this.physicsStarted) this.physicsSamples.add(performance.now() - this.physicsStarted)
       if (this.flow.state === 'playing') { this.gameplay!.afterPhysics(simulationStep); this.simulationSteps++ }
     })
     this.gameplay.scene.onBeforeRenderObservable.add(() => {
@@ -171,12 +192,23 @@ export class GameApp {
   private renderFrame = (): void => {
     if (!this.engine || !this.gameplay || !this.input || !this.physics) return
     const frame = this.clock.frame(this.engine.getDeltaTime())
+    const started = performance.now()
+    if (this.lastFrameAt && this.flow.state === 'playing') {
+      const interval = started - this.lastFrameAt
+      this.frameSamples.add(interval)
+      if (this.qualityMode === 'auto') {
+        const low = this.adaptiveQuality.observe(interval)
+        if (low !== undefined) this.applyQuality(low)
+      }
+    }
+    this.lastFrameAt = this.flow.state === 'playing' ? started : 0
     try {
       this.gameplay.scene.render(true, frame.skipSimulation)
       this.boot.frame({ visible: !document.hidden, sceneReady: this.gameplay.scene.isReady(),
         controlsEnabled: this.flow.state === 'playing', simulationSteps: this.simulationSteps, hasBodies: this.physics.bodyCount > 0 })
     } catch (error) { this.onFailure(error); return }
     this.updateHUD()
+    if (this.flow.state === 'playing') this.cpuSamples.add(performance.now() - started)
     this.debugElapsed += Math.min(this.engine.getDeltaTime() / 1000, 0.1)
     if (this.debugElapsed > 0.25) {
       this.debugElapsed = 0
@@ -214,9 +246,33 @@ export class GameApp {
   }
 
   private resetEncounter = (): void => {
+    this.resetWithMode()
+  }
+
+  private startStress = (): void => { this.resetWithMode('stress') }
+
+  private toggleDetail = (): void => {
+    if (!this.gameplay) return
+    this.qualityMode = this.qualityMode === 'auto' ? 'full' : this.qualityMode === 'full' ? 'low' : 'auto'
+    if (this.qualityMode === 'auto') this.adaptiveQuality.reset(this.gameplay.lowDetail)
+    else this.applyQuality(this.qualityMode === 'low')
+    this.root.querySelector('#detail-toggle')!.textContent = `QUALITY: ${this.qualityMode.toUpperCase()}`
+    this.updateMetrics()
+  }
+
+  private applyQuality(low: boolean): void {
+    this.gameplay?.setLowDetail(low)
+    this.renderScale?.setLowDetail(low)
+    this.updateMetrics()
+  }
+
+  private resetWithMode(mode?: 'stress'): void {
     this.input?.clear()
     const started = performance.now()
-    this.gameplay?.resetEncounter()
+    this.gameplay?.resetEncounter(mode)
+    this.frameSamples.reset(); this.cpuSamples.reset(); this.updateSamples.reset(); this.physicsSamples.reset()
+    this.adaptiveQuality.reset(this.gameplay?.lowDetail ?? false)
+    this.lastFrameAt = 0
     this.flow.retry()
     this.clock.reset()
     this.syncState()
@@ -270,6 +326,15 @@ export class GameApp {
       ['AUDIO', this.audio.status.toUpperCase()],
       ['AUDIO CONTEXT', this.audio.contextState],
       ['FPS', this.engine.getFps().toFixed(0)],
+      ['ENCOUNTER', this.gameplay.mode.toUpperCase()],
+      ['LOW DETAIL', this.gameplay.lowDetail ? 'ON' : 'OFF'],
+      ['QUALITY MODE', this.qualityMode.toUpperCase()],
+      ['FRAME P95', `${this.frameSamples.p95.toFixed(1)} ms / ${this.frameSamples.count}`],
+      ['CPU FRAME P95', `${this.cpuSamples.p95.toFixed(1)} ms`],
+      ['RULES P95', `${this.updateSamples.p95.toFixed(1)} ms`],
+      ['PHYSICS P95', `${this.physicsSamples.p95.toFixed(1)} ms / ${this.physicsSamples.count}`],
+      ['DRAW CALLS', String(this.instrumentation?.drawCallsCounter.current ?? 0)],
+      ['SCENE MESHES', String(this.gameplay.scene.meshes.length)],
       ['STATE', this.flow.state.toUpperCase()],
       ['PAUSE REASONS', this.flow.reasons.join(', ') || '—'],
       ['POINTER IDs', this.input?.activePointerIds.join(', ') || '—'],
@@ -309,6 +374,8 @@ export class GameApp {
     this.renderScale?.dispose()
     this.root.querySelector('#retry')?.removeEventListener('click', this.resetEncounter)
     this.root.querySelector('#test-ad-pause')?.removeEventListener('click', this.testAdPause)
+    this.root.querySelector('#stress-encounter')?.removeEventListener('click', this.startStress)
+    this.root.querySelector('#detail-toggle')?.removeEventListener('click', this.toggleDetail)
     this.root.querySelector('#debug-toggle')?.removeEventListener('click', this.toggleDebug)
     this.root.querySelector('#probe-button')?.removeEventListener('click', this.dropProbe)
     this.root.querySelector('#reset-encounter')?.removeEventListener('click', this.resetEncounter)
@@ -319,6 +386,7 @@ export class GameApp {
     this.platform.dispose()
     this.engine?.stopRenderLoop(this.renderFrame)
     this.physics?.dispose()
+    this.instrumentation?.dispose()
     this.gameplay?.dispose()
     this.engine?.dispose()
   }

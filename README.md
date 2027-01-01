@@ -1,6 +1,6 @@
 # Bite the Dust
 
-M2 greybox prototype for a third-person road action game, updated for the v0.3 roadmap. The scene uses Babylon.js and Havok Physics V2, with damage, physical knockouts and collision chains.
+M3 greybox prototype for a third-person road action game, updated for the v0.3 roadmap. The scene uses Babylon.js and Havok Physics V2, with damage, physical knockouts and collision chains through vehicles and environment props.
 
 ## Run
 
@@ -17,7 +17,7 @@ Press **Restart** to reset the eight-target encounter, distance, HP and chain st
 
 On narrow screens or touch devices, hold the left steering area and tap the two kick buttons on the right. Controls sit below the 3D view. Multiple fingers are tracked independently; cancelled touches, rotation and lost focus clear input. Keyboard actions require focus on the canvas or game input controls.
 
-The HUD shows distance, knockouts, best chain and kick readiness. Toggle **Debug** to inspect HP, motion states, chain IDs, bodies and recent damage events. **Print Chain Log** prints up to 512 records to the browser console, including damage, source/target IDs, fixed ticks and fatal attribution. Changing tabs or losing focus pauses the game and clears input. Debug also reports pointer IDs, move intent, pause reasons, render size and Retry-to-Control; **Test Ad Pause** exercises the same pause gate without a platform SDK.
+The HUD shows distance, knockouts, best chain and kick readiness. Toggle **Debug** to inspect HP, motion states, chain IDs, bodies and recent damage events. **Load M3 Stress Encounter** resets into a repeatable 24-body scenario; wait about one second and press Q for a vehicle → tank → sign/tree/shack chain. Destroyed shacks release three physical fragments that can carry the chain onward. **Quality** cycles through Auto, Full and Low. Auto lowers road decoration and internal resolution after sustained slow frames, then restores them after sustained recovery; it never changes physics or damage rules. Restart and Retry replay the current encounter mode. **Print Chain Log** prints up to 512 records to the browser console, including damage, source/target IDs, fixed ticks and fatal attribution. Changing tabs or losing focus pauses the game and clears input. Debug also reports frame/physics p95, draw calls, mesh/body counts, pointer IDs, pause reasons and Retry-to-Control; **Test Ad Pause** exercises the same pause gate without a platform SDK.
 
 Driving speed and kick timings/ranges live in `src/data/balance.ts`; vehicle HP, size and mass live in `src/entities/Vehicle.ts`. `ChainSystem` owns collision damage and explosion tuning. Rules and Havok share Babylon's single 60 Hz deterministic step; rendering keeps the straight-road vanishing point fixed. Chains have no hop cap: real contact, speed and remaining HP determine propagation. Resting/out-of-range bodies are retired. A successful convoy leads to the next encounter; a fully missed convoy offers free retry.
 
@@ -30,7 +30,7 @@ pnpm preview
 
 `dist/` is a static build. Source art belongs in `art-source/`; released assets belong in `public/assets/`.
 
-The active plan is [roadmap.md](docs/roadmap.md). See [v0.3 M1/M2 validation](docs/m1-m2-v03-validation.md) for input, lifecycle, retry and device-test boundaries, and [original M2 validation](docs/m2-validation.md) for the initial chain traces. Environmental destruction and large-scene performance budgets belong to M3.
+The active plan is [roadmap.md](docs/roadmap.md). See [M3 validation](docs/m3-validation.md) for the environmental chain, pressure test and remaining performance limits; [v0.3 M1/M2 validation](docs/m1-m2-v03-validation.md) covers input, lifecycle and retry; [original M2 validation](docs/m2-validation.md) records the initial chain traces.
 
 ## Startup and profiling
 
